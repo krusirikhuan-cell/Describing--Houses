@@ -1,0 +1,1193 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Describing Houses (AR Game)</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Prompt:wght@300;400;600;700&display=swap" rel="stylesheet">
+    
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --primary: #FF6B6B;
+            --secondary: #4ECDC4;
+            --accent: #FFE66D;
+            --dark: #2C3E50;
+            --light: #F7F9F9;
+        }
+
+        body {
+            font-family: 'Prompt', sans-serif;
+            background-color: var(--dark);
+            color: var(--light);
+            overflow: hidden;
+            touch-action: none; /* Prevent scroll on drag */
+        }
+
+        .font-eng {
+            font-family: 'Fredoka', sans-serif;
+        }
+
+        /* Glassmorphism containers */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+            border-radius: 24px;
+        }
+
+        /* Draggable Word Block */
+        .word-block {
+            background: linear-gradient(135deg, #FF9A9E 0%, #FECFEF 99%, #FECFEF 100%);
+            color: var(--dark);
+            font-weight: bold;
+            text-transform: uppercase;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            cursor: grab;
+            transition: transform 0.1s, box-shadow 0.1s;
+            user-select: none;
+            z-index: 10;
+            touch-action: none;
+        }
+        
+        .word-block:active, .word-block.is-dragged {
+            cursor: grabbing;
+            transform: scale(1.1);
+            box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+            z-index: 100 !important;
+        }
+
+        .word-block.is-dragged {
+            position: fixed;
+            pointer-events: none; /* Let elements below receive events */
+        }
+
+        /* Drop Slots */
+        .drop-slot {
+            background: rgba(0, 0, 0, 0.4);
+            border: 2px dashed rgba(255, 255, 255, 0.5);
+            border-radius: 16px;
+            transition: all 0.2s;
+            position: relative;
+        }
+        
+        .drop-slot.hover-active {
+            background: rgba(78, 205, 196, 0.4);
+            border-color: var(--secondary);
+            transform: scale(1.05);
+        }
+
+        .slot-label {
+            position: absolute;
+            top: -24px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 0.8rem;
+            color: #FFE66D;
+            text-shadow: 1px 1px 2px black;
+            white-space: nowrap;
+        }
+
+        /* AR Video Background */
+        #video-container {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            z-index: -2;
+            overflow: hidden;
+            background: #1a1a1a;
+        }
+
+        #camera-video {
+            width: 100%; height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirror camera */
+            opacity: 0.6; /* Darken for better UI visibility */
+        }
+        
+        #ar-canvas {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 50; /* Above UI but below grabbed items */
+            pointer-events: none;
+        }
+
+        /* AR Cursor */
+        #ar-cursor {
+            position: fixed;
+            width: 24px;
+            height: 24px;
+            background-color: rgba(255, 255, 255, 0.8);
+            border: 3px solid var(--primary);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 9999;
+            transition: background-color 0.1s, transform 0.1s;
+            display: none;
+        }
+        
+        #ar-cursor.pinching {
+            background-color: var(--secondary);
+            border-color: #fff;
+            transform: translate(-50%, -50%) scale(0.7);
+        }
+
+        /* Animations */
+        @keyframes bounceIn {
+            0% { transform: scale(0.1); opacity: 0; }
+            60% { transform: scale(1.1); opacity: 1; }
+            100% { transform: scale(1); }
+        }
+        .animate-bounce-in { animation: bounceIn 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+        
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-10px); }
+            40%, 80% { transform: translateX(10px); }
+        }
+        .animate-shake { animation: shake 0.5s; }
+
+        @keyframes pulse-fast {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+        .animate-pulse-fast { animation: pulse-fast 1s infinite; }
+
+        /* Fancy Button */
+        .btn-fancy {
+            background: linear-gradient(45deg, var(--primary), #FF8E53);
+            border: none;
+            color: white;
+            padding: 12px 24px;
+            border-radius: 50px;
+            font-weight: bold;
+            box-shadow: 0 4px 15px rgba(255, 107, 107, 0.4);
+            transition: all 0.2s;
+        }
+        .btn-fancy:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(255, 107, 107, 0.6);
+        }
+        .btn-fancy:active {
+            transform: translateY(1px);
+        }
+
+        /* House SVG Container */
+        .house-container {
+            filter: drop-shadow(0px 10px 15px rgba(0,0,0,0.5));
+            transition: all 0.5s ease;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- AR Background layer -->
+    <div id="video-container">
+        <video id="camera-video" autoplay playsinline></video>
+    </div>
+    
+    <!-- AR Interaction layer (Canvas for skeleton, Cursor for DOM interaction) -->
+    <canvas id="ar-canvas"></canvas>
+    <div id="ar-cursor"></div>
+
+    <!-- UI App Container -->
+    <div id="app" class="relative w-full h-full min-h-screen flex flex-col justify-center items-center z-10 p-4">
+        
+        <!-- START SCREEN -->
+        <div id="screen-start" class="glass-panel w-full max-w-lg p-8 flex flex-col items-center animate-bounce-in">
+            <div class="text-center mb-6">
+                <h1 class="text-4xl md:text-5xl font-eng text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 to-primary font-bold mb-2 tracking-wide" style="-webkit-text-stroke: 1px rgba(0,0,0,0.5);">
+                    Describing Houses
+                </h1>
+                <h2 class="text-xl md:text-2xl text-white font-bold bg-black bg-opacity-30 rounded-full px-4 py-1 inline-block">
+                    AR Interactive Game <i class="fa-solid fa-hand-sparkles ml-2 text-yellow-300"></i>
+                </h2>
+            </div>
+
+            <div class="w-full space-y-4 text-gray-800">
+                <input type="text" id="player-name" placeholder="กรอกชื่อผู้เล่น (Enter your name)" 
+                    class="w-full p-4 rounded-xl text-center text-xl font-bold border-2 border-primary focus:outline-none focus:ring-4 focus:ring-primary/50 shadow-inner">
+                
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="bg-white p-3 rounded-xl shadow-md border-b-4 border-gray-300">
+                        <label class="block text-sm font-bold text-gray-600 mb-1"><i class="fa-solid fa-stopwatch text-primary"></i> เวลาต่อข้อ (Time)</label>
+                        <select id="setting-time" class="w-full bg-transparent font-bold text-lg focus:outline-none cursor-pointer">
+                            <option value="20">20 วินาที</option>
+                            <option value="25">25 วินาที</option>
+                            <option value="30" selected>30 วินาที</option>
+                            <option value="45">45 วินาที</option>
+                            <option value="0">ไม่จำกัดเวลา (Unlimited)</option>
+                        </select>
+                    </div>
+                    <div class="bg-white p-3 rounded-xl shadow-md border-b-4 border-gray-300">
+                        <label class="block text-sm font-bold text-gray-600 mb-1"><i class="fa-solid fa-list-ol text-secondary"></i> จำนวนข้อ (Questions)</label>
+                        <select id="setting-questions" class="w-full bg-transparent font-bold text-lg focus:outline-none cursor-pointer">
+                            <option value="5" selected>5 ข้อ</option>
+                            <option value="10">10 ข้อ</option>
+                            <option value="15">15 ข้อ</option>
+                            <option value="20">20 ข้อ</option>
+                            <option value="25">25 ข้อ</option>
+                            <option value="30">30 ข้อ</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Camera Access Toggle -->
+                <div class="bg-white/90 p-3 rounded-xl shadow-md flex items-center justify-between border-l-4 border-secondary">
+                    <div>
+                        <p class="font-bold text-sm text-gray-800"><i class="fa-solid fa-camera text-gray-600"></i> เปิดใช้งานกล้อง AR</p>
+                        <p class="text-xs text-gray-500">ใช้นิ้วชี้ลากสลับคำ (Use index finger & thumb)</p>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                      <input type="checkbox" id="toggle-camera" class="sr-only peer" checked>
+                      <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-secondary"></div>
+                    </label>
+                </div>
+            </div>
+
+            <button id="btn-start" class="btn-fancy text-xl w-full mt-6 py-4 animate-pulse-fast">
+                <i class="fa-solid fa-play"></i> เริ่มเกม (START GAME)
+            </button>
+            
+            <button id="btn-show-leaderboard" class="mt-4 text-white underline text-sm hover:text-accent">
+                <i class="fa-solid fa-trophy"></i> ดูอันดับสูงสุด (Leaderboard)
+            </button>
+        </div>
+
+        <!-- GAME SCREEN -->
+        <div id="screen-game" class="hidden w-full h-full flex flex-col justify-between max-w-4xl mx-auto py-4">
+            
+            <!-- Top HUD -->
+            <div class="flex justify-between items-start w-full px-2">
+                <div class="glass-panel px-4 py-2 flex flex-col">
+                    <span class="text-xs text-gray-300">Player</span>
+                    <span id="hud-name" class="font-bold text-accent text-lg">Name</span>
+                </div>
+                
+                <div class="glass-panel px-6 py-3 flex flex-col items-center border-2 border-accent">
+                    <span class="text-sm font-bold text-white mb-1"><i class="fa-regular fa-clock"></i> TIMER</span>
+                    <span id="hud-timer" class="font-eng text-4xl font-bold text-white drop-shadow-md">30</span>
+                </div>
+
+                <div class="glass-panel px-4 py-2 flex flex-col items-end">
+                    <span class="text-xs text-gray-300">Score: <span id="hud-score" class="font-bold text-white">0</span></span>
+                    <span class="font-bold text-primary text-lg">Q: <span id="hud-question">1/5</span></span>
+                </div>
+            </div>
+
+            <!-- Main Game Area (House Visualizer) -->
+            <div class="flex-grow flex flex-col items-center justify-center relative my-4">
+                <div id="house-visualizer" class="house-container w-48 h-48 md:w-64 md:h-64 relative bg-white/20 rounded-full p-4 flex items-center justify-center border-4 border-white/50 border-dashed backdrop-blur-sm">
+                    <!-- Dynamic SVG injected here -->
+                </div>
+                
+                <!-- Feedback Overlay -->
+                <div id="feedback-message" class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 font-eng text-5xl font-bold text-center z-50 pointer-events-none opacity-0 transition-opacity duration-300">
+                    <span id="feedback-text" class="drop-shadow-lg" style="-webkit-text-stroke: 2px black;"></span>
+                </div>
+            </div>
+
+            <!-- Drag & Drop Interface -->
+            <div class="glass-panel p-4 pb-6 w-full flex flex-col gap-6 relative">
+                
+                <!-- Grammar Rule Hint -->
+                <div class="absolute -top-3 left-1/2 transform -translate-x-1/2 bg-dark border-2 border-secondary text-secondary text-xs font-bold px-4 py-1 rounded-full whitespace-nowrap shadow-md">
+                    Order: Opinion <i class="fa-solid fa-arrow-right mx-1"></i> Size <i class="fa-solid fa-arrow-right mx-1"></i> Color <i class="fa-solid fa-arrow-right mx-1"></i> Material
+                </div>
+
+                <!-- Slots (Targets) -->
+                <div class="grid grid-cols-4 gap-2 md:gap-4 mt-2" id="drop-slots-container">
+                    <div class="drop-slot h-16 md:h-20 flex items-center justify-center" data-category="opinion" data-slot-id="0">
+                        <span class="slot-label">Opinion</span>
+                    </div>
+                    <div class="drop-slot h-16 md:h-20 flex items-center justify-center" data-category="size" data-slot-id="1">
+                        <span class="slot-label">Size</span>
+                    </div>
+                    <div class="drop-slot h-16 md:h-20 flex items-center justify-center" data-category="color" data-slot-id="2">
+                        <span class="slot-label">Color</span>
+                    </div>
+                    <div class="drop-slot h-16 md:h-20 flex items-center justify-center" data-category="material" data-slot-id="3">
+                        <span class="slot-label">Material</span>
+                    </div>
+                </div>
+
+                <!-- Word Bank (Sources) -->
+                <div class="flex flex-wrap justify-center gap-3 min-h-[60px]" id="word-bank">
+                    <!-- Draggable items injected here -->
+                </div>
+
+                <!-- Check/Next Button -->
+                <button id="btn-check" class="hidden btn-fancy mx-auto mt-2 w-full md:w-1/2">
+                    <i class="fa-solid fa-check"></i> ตรวจคำตอบ (Check Answer)
+                </button>
+            </div>
+        </div>
+
+        <!-- RESULT SCREEN -->
+        <div id="screen-result" class="hidden glass-panel w-full max-w-lg p-8 flex flex-col items-center animate-bounce-in">
+            <h2 class="text-3xl font-bold text-white mb-2">Game Over!</h2>
+            
+            <div class="bg-white/20 p-6 rounded-2xl border-2 border-white/50 w-full text-center mb-6 shadow-lg">
+                <p class="text-gray-200 mb-1">Total Score</p>
+                <h3 id="final-score" class="font-eng text-6xl font-bold text-accent drop-shadow-md">0</h3>
+            </div>
+
+            <!-- Leaderboard -->
+            <div class="w-full bg-white text-dark rounded-xl p-4 shadow-inner mb-6">
+                <h4 class="font-bold text-lg border-b-2 border-gray-200 pb-2 mb-2 text-center text-primary">
+                    <i class="fa-solid fa-crown text-yellow-500"></i> Top 5 Leaderboard
+                </h4>
+                <ul id="leaderboard-list" class="space-y-2 text-sm font-medium">
+                    <!-- Leaderboard items injected here -->
+                </ul>
+            </div>
+
+            <div class="flex gap-4 w-full">
+                <button id="btn-home" class="flex-1 bg-gray-500 hover:bg-gray-600 text-white py-3 rounded-full font-bold transition shadow-md">
+                    <i class="fa-solid fa-home"></i> หน้าหลัก (Home)
+                </button>
+                <button id="btn-restart" class="flex-1 btn-fancy shadow-md">
+                    <i class="fa-solid fa-rotate-right"></i> เล่นอีกครั้ง (Play Again)
+                </button>
+            </div>
+        </div>
+
+        <!-- Credits Footer -->
+        <div class="absolute bottom-2 text-center w-full pointer-events-none opacity-60 text-xs">
+            <p>ผู้พัฒนาเกม: ครูอ้อยทิพย์ ราชปันติ๊บ</p>
+            <p>โรงเรียนบ้านดอน สพป.เชียงราย เขต 1</p>
+        </div>
+    </div>
+
+    <script>
+        // --- GAME DATA & STATE ---
+        const WORDS_BANK = {
+            opinion: [
+                { word: "beautiful", icon: "fa-seedling", effect: "beautiful" },
+                { word: "scary", icon: "fa-spider", effect: "scary" },
+                { word: "cozy", icon: "fa-mug-hot", effect: "cozy" },
+                { word: "modern", icon: "fa-robot", effect: "modern" },
+                { word: "ugly", icon: "fa-dumpster", effect: "ugly" },
+                { word: "lovely", icon: "fa-heart", effect: "beautiful" }
+            ],
+            size: [
+                { word: "big", val: 1.2 },
+                { word: "huge", val: 1.4 },
+                { word: "massive", val: 1.5 },
+                { word: "small", val: 0.7 },
+                { word: "tiny", val: 0.5 },
+                { word: "little", val: 0.6 }
+            ],
+            color: [
+                { word: "red", hex: "#E63946" },
+                { word: "blue", hex: "#457B9D" },
+                { word: "green", hex: "#2A9D8F" },
+                { word: "yellow", hex: "#E9C46A" },
+                { word: "pink", hex: "#F72585" },
+                { word: "purple", hex: "#7209B7" }
+            ],
+            material: [
+                { word: "wooden", texture: "wood" },
+                { word: "brick", texture: "brick" },
+                { word: "stone", texture: "stone" },
+                { word: "glass", texture: "glass" },
+                { word: "metal", texture: "metal" }
+            ]
+        };
+
+        let state = {
+            playerName: "",
+            timeSetting: 30, // 0 = unlimited
+            totalQuestions: 5,
+            currentQuestion: 1,
+            score: 0,
+            timer: 0,
+            intervalId: null,
+            currentAdjectives: {}, // { opinion: {}, size: {}, color: {}, material: {} }
+            placedWords: [null, null, null, null], // Array matching the 4 slots
+            useCamera: true,
+            isGameActive: false
+        };
+
+        // DOM Elements
+        const screens = {
+            start: document.getElementById('screen-start'),
+            game: document.getElementById('screen-game'),
+            result: document.getElementById('screen-result')
+        };
+        const els = {
+            nameInput: document.getElementById('player-name'),
+            timeSelect: document.getElementById('setting-time'),
+            qSelect: document.getElementById('setting-questions'),
+            camToggle: document.getElementById('toggle-camera'),
+            hudName: document.getElementById('hud-name'),
+            hudTime: document.getElementById('hud-timer'),
+            hudScore: document.getElementById('hud-score'),
+            hudQ: document.getElementById('hud-question'),
+            houseVisual: document.getElementById('house-visualizer'),
+            wordBank: document.getElementById('word-bank'),
+            dropSlots: document.querySelectorAll('.drop-slot'),
+            btnCheck: document.getElementById('btn-check'),
+            feedbackMsg: document.getElementById('feedback-message'),
+            feedbackTxt: document.getElementById('feedback-text'),
+            leaderboardList: document.getElementById('leaderboard-list')
+        };
+
+        // --- AUDIO SYNTHESIZER ---
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playTone(freq, type, duration, vol=0.1, delay=0) {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime + delay);
+            gain.gain.setValueAtTime(vol, audioCtx.currentTime + delay);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + delay + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(audioCtx.currentTime + delay);
+            osc.stop(audioCtx.currentTime + delay + duration);
+        }
+
+        const sfx = {
+            correct: () => {
+                playTone(523.25, 'sine', 0.1, 0.2, 0);   // C5
+                playTone(659.25, 'sine', 0.1, 0.2, 0.1); // E5
+                playTone(783.99, 'sine', 0.1, 0.2, 0.2); // G5
+                playTone(1046.50, 'sine', 0.3, 0.2, 0.3); // C6
+            },
+            wrong: () => {
+                playTone(300, 'sawtooth', 0.2, 0.1, 0);
+                playTone(250, 'sawtooth', 0.4, 0.1, 0.2);
+            },
+            grab: () => playTone(800, 'sine', 0.05, 0.05),
+            drop: () => playTone(400, 'sine', 0.05, 0.05),
+            tick: () => playTone(1000, 'square', 0.03, 0.02)
+        };
+
+        let draggedDOM = null;
+        let dragOffset = { x: 0, y: 0 };
+        let sourceSlot = null; // null if from bank, or DOM element of slot
+
+        function handleDragStart(e, element) {
+            if (!state.isGameActive) return;
+            sfx.grab();
+            draggedDOM = element;
+            
+            // Check if it's currently in a slot or bank
+            sourceSlot = element.parentElement.classList.contains('drop-slot') ? element.parentElement : null;
+            if(sourceSlot) {
+                const slotIndex = parseInt(sourceSlot.getAttribute('data-slot-id'));
+                state.placedWords[slotIndex] = null;
+            }
+
+            const rect = element.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            
+            dragOffset.x = clientX - rect.left;
+            dragOffset.y = clientY - rect.top;
+
+            element.style.width = rect.width + 'px';
+            element.style.height = rect.height + 'px';
+            element.classList.add('is-dragged');
+            
+            moveDragged(clientX, clientY);
+            
+            // Update UI Check button
+            checkSlotsFilled();
+        }
+
+        function moveDragged(clientX, clientY) {
+            if (!draggedDOM) return;
+            draggedDOM.style.left = (clientX - dragOffset.x) + 'px';
+            draggedDOM.style.top = (clientY - dragOffset.y) + 'px';
+
+            // Highlight drop slot underneath
+            els.dropSlots.forEach(slot => {
+                const rect = slot.getBoundingClientRect();
+                if (clientX > rect.left && clientX < rect.right && clientY > rect.top && clientY < rect.bottom) {
+                    slot.classList.add('hover-active');
+                } else {
+                    slot.classList.remove('hover-active');
+                }
+            });
+        }
+
+        function handleDragEnd(e) {
+            if (!draggedDOM) return;
+            const clientX = e.changedTouches ? e.changedTouches[0].clientX : e.clientX;
+            const clientY = e.changedTouches ? e.changedTouches[0].clientY : e.clientY;
+            
+            draggedDOM.classList.remove('is-dragged');
+            draggedDOM.style.position = '';
+            draggedDOM.style.left = '';
+            draggedDOM.style.top = '';
+            draggedDOM.style.width = '';
+            draggedDOM.style.height = '';
+
+            let droppedInSlot = false;
+
+            // Find if dropped in a slot
+            els.dropSlots.forEach(slot => {
+                slot.classList.remove('hover-active');
+                const rect = slot.getBoundingClientRect();
+                if (clientX > rect.left && clientX < rect.right && clientY > rect.top && clientY < rect.bottom) {
+                    // It's in this slot!
+                    const slotIndex = parseInt(slot.getAttribute('data-slot-id'));
+                    
+                    // If slot already has an item, send the existing item back to bank
+                    if (slot.children.length > 1) { // 1 child is the label
+                        const existingItem = Array.from(slot.children).find(c => c.classList.contains('word-block'));
+                        if (existingItem) {
+                            els.wordBank.appendChild(existingItem);
+                        }
+                    }
+
+                    slot.appendChild(draggedDOM);
+                    state.placedWords[slotIndex] = draggedDOM.getAttribute('data-word');
+                    droppedInSlot = true;
+                    sfx.drop();
+                }
+            });
+
+            // If not dropped in a slot, return to bank
+            if (!droppedInSlot) {
+                els.wordBank.appendChild(draggedDOM);
+                sfx.drop();
+            }
+
+            draggedDOM = null;
+            checkSlotsFilled();
+        }
+
+        // Global listeners for standard touch/mouse dragging
+        document.addEventListener('mousemove', (e) => { if(draggedDOM) moveDragged(e.clientX, e.clientY); });
+        document.addEventListener('touchmove', (e) => { 
+            if(draggedDOM) {
+                e.preventDefault(); // Prevent scrolling while dragging
+                moveDragged(e.touches[0].clientX, e.touches[0].clientY); 
+            }
+        }, {passive: false});
+        document.addEventListener('mouseup', handleDragEnd);
+        document.addEventListener('touchend', handleDragEnd);
+
+        function checkSlotsFilled() {
+            // Check if all 4 slots have words
+            const isFull = state.placedWords.every(word => word !== null);
+            if (isFull) {
+                els.btnCheck.classList.remove('hidden');
+                els.btnCheck.classList.add('animate-bounce-in');
+            } else {
+                els.btnCheck.classList.add('hidden');
+                els.btnCheck.classList.remove('animate-bounce-in');
+            }
+        }
+
+        function generateSVGHouse(opinion, size, color, material) {
+            // Extract values based on selections
+            const szScale = size.val;
+            const wallColor = color.hex;
+            const tex = material.texture;
+            const effect = opinion.effect;
+
+            // Generate Defs for Patterns (Materials)
+            let defs = `<defs>`;
+            
+            // Textures
+            defs += `
+                <pattern id="tex-brick" patternUnits="userSpaceOnUse" width="20" height="20">
+                    <rect width="20" height="20" fill="${wallColor}" />
+                    <path d="M 0 10 h 20 M 10 0 v 10 M 0 10 v 10 M 20 10 v 10" stroke="rgba(255,255,255,0.4)" stroke-width="2" fill="none"/>
+                </pattern>
+                <pattern id="tex-wood" patternUnits="userSpaceOnUse" width="10" height="40">
+                    <rect width="10" height="40" fill="${wallColor}" />
+                    <line x1="0" y1="0" x2="0" y2="40" stroke="rgba(0,0,0,0.2)" stroke-width="1"/>
+                    <line x1="5" y1="0" x2="5" y2="40" stroke="rgba(0,0,0,0.1)" stroke-width="0.5"/>
+                </pattern>
+                <pattern id="tex-stone" patternUnits="userSpaceOnUse" width="30" height="30">
+                    <rect width="30" height="30" fill="${wallColor}" />
+                    <circle cx="10" cy="10" r="8" fill="rgba(0,0,0,0.1)" stroke="rgba(0,0,0,0.3)"/>
+                    <circle cx="22" cy="22" r="6" fill="rgba(0,0,0,0.15)" stroke="rgba(0,0,0,0.2)"/>
+                    <circle cx="25" cy="8" r="5" fill="rgba(0,0,0,0.1)" stroke="rgba(0,0,0,0.3)"/>
+                </pattern>
+                <pattern id="tex-metal" patternUnits="userSpaceOnUse" width="40" height="40">
+                    <rect width="40" height="40" fill="${wallColor}" />
+                    <line x1="0" y1="0" x2="40" y2="40" stroke="rgba(255,255,255,0.4)" stroke-width="4"/>
+                    <circle cx="5" cy="5" r="2" fill="rgba(0,0,0,0.5)"/>
+                    <circle cx="35" cy="35" r="2" fill="rgba(0,0,0,0.5)"/>
+                </pattern>
+            `;
+            
+            // Decide fill based on material
+            let wallFill = wallColor;
+            let wallOpacity = 1;
+            if (tex === 'glass') {
+                wallFill = "rgba(173, 216, 230, 0.5)"; // Light blue transparent
+                wallOpacity = 0.8;
+            } else {
+                wallFill = `url(#tex-${tex})`;
+            }
+
+            defs += `</defs>`;
+
+            // Base coordinates
+            let roofColor = "#333";
+            let roofShape = `<polygon points="10,100 100,20 190,100" fill="${roofColor}" stroke="#111" stroke-width="4" stroke-linejoin="round"/>`;
+            
+            if (effect === 'modern') {
+                roofShape = `<rect x="20" y="80" width="160" height="20" fill="#222" rx="5" />`;
+            } else if (effect === 'scary') {
+                roofShape = `<polygon points="10,100 90,10 120,40 150,15 190,100" fill="#1a1a1a" stroke="#000" stroke-width="2"/>`;
+            }
+            
+            let extraDecor = "";
+            if (effect === 'beautiful' || effect === 'lovely') {
+                extraDecor = `
+                    <circle cx="45" cy="180" r="10" fill="#ff6b6b"/>
+                    <circle cx="55" cy="175" r="8" fill="#feca57"/>
+                    <circle cx="155" cy="180" r="12" fill="#ff9ff3"/>
+                    <circle cx="145" cy="175" r="9" fill="#ff6b6b"/>
+                `;
+            } else if (effect === 'cozy') {
+                extraDecor = `
+                    <rect x="130" y="30" width="20" height="50" fill="#b33939"/>
+                    <circle cx="140" cy="20" r="15" fill="rgba(200,200,200,0.6)" filter="blur(2px)"/>
+                    <circle cx="145" cy="0" r="20" fill="rgba(200,200,200,0.4)" filter="blur(3px)"/>
+                `;
+            } else if (effect === 'scary') {
+                extraDecor = `
+                    <path d="M 20 100 Q 50 120 40 150" stroke="rgba(255,255,255,0.4)" stroke-width="2" fill="none"/>
+                    <path d="M 30 100 Q 60 110 50 140" stroke="rgba(255,255,255,0.4)" stroke-width="2" fill="none"/>
+                `;
+            }
+
+            const svgStr = `
+                <svg viewBox="0 0 200 200" width="100%" height="100%">
+                    ${defs}
+                    <g transform="scale(${szScale}) translate(${(1-szScale)*100}, ${(1-szScale)*100})">
+                        <!-- Wall -->
+                        <rect x="30" y="100" width="140" height="90" fill="${wallFill}" opacity="${wallOpacity}" stroke="#333" stroke-width="4"/>
+                        <!-- Roof -->
+                        ${roofShape}
+                        <!-- Door -->
+                        <rect x="85" y="130" width="30" height="60" fill="#8B4513" stroke="#333" stroke-width="2" rx="2"/>
+                        <circle cx="110" cy="165" r="3" fill="#FFD700"/>
+                        <!-- Windows -->
+                        <rect x="45" y="120" width="25" height="30" fill="skyblue" stroke="#333" stroke-width="3"/>
+                        <line x1="57.5" y1="120" x2="57.5" y2="150" stroke="#333" stroke-width="2"/>
+                        <line x1="45" y1="135" x2="70" y2="135" stroke="#333" stroke-width="2"/>
+                        
+                        <rect x="130" y="120" width="25" height="30" fill="skyblue" stroke="#333" stroke-width="3"/>
+                        <line x1="142.5" y1="120" x2="142.5" y2="150" stroke="#333" stroke-width="2"/>
+                        <line x1="130" y1="135" x2="155" y2="135" stroke="#333" stroke-width="2"/>
+                        
+                        <!-- Extra -->
+                        ${extraDecor}
+                    </g>
+                </svg>
+            `;
+            return svgStr;
+        }
+
+        const videoElement = document.getElementById('camera-video');
+        const canvasElement = document.getElementById('ar-canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const arCursor = document.getElementById('ar-cursor');
+
+        let isCameraActive = false;
+        let isARGrabbing = false;
+        let grabbedElementAR = null;
+
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+
+        hands.onResults(onResultsHands);
+
+        let camera = null;
+
+        function startCamera() {
+            if (!state.useCamera) return;
+            
+            // Match canvas to video size
+            videoElement.onloadedmetadata = () => {
+                canvasElement.width = videoElement.clientWidth;
+                canvasElement.height = videoElement.clientHeight;
+            };
+
+            camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 640,
+                height: 480,
+                facingMode: 'user'
+            });
+            camera.start()
+                .then(() => { isCameraActive = true; })
+                .catch(err => {
+                    console.error("Camera access denied:", err);
+                    alert("ไม่สามารถเข้าถึงกล้องได้ (Camera access denied). คุณยังสามารถเล่นโดยใช้นิ้วทัชหรือเมาส์ได้!");
+                    state.useCamera = false;
+                });
+        }
+
+        function stopCamera() {
+            if (camera) {
+                camera.stop();
+                isCameraActive = false;
+            }
+            arCursor.style.display = 'none';
+        }
+
+        // Handle coordinate mapping and logic from MediaPipe
+        function onResultsHands(results) {
+            if (!state.isGameActive || !state.useCamera) return;
+
+            // Clear canvas
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // Draw skeleton (optional, for debug/cool AR effect)
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#4ECDC4', lineWidth: 2});
+                drawLandmarks(canvasCtx, landmarks, {color: '#FF6B6B', lineWidth: 1, radius: 2});
+
+                // Get Index Finger Tip (8) and Thumb Tip (4)
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+
+                // Convert normalized coords (0-1) to screen coords.
+                // NOTE: Video is mirrored in CSS (transform: scaleX(-1)), so we must mirror X coordinate too!
+                const screenW = window.innerWidth;
+                const screenH = window.innerHeight;
+                
+                const cursorX = (1 - indexTip.x) * screenW; // Mirror X
+                const cursorY = indexTip.y * screenH;
+
+                // Update cursor DOM
+                arCursor.style.display = 'block';
+                arCursor.style.left = `${cursorX}px`;
+                arCursor.style.top = `${cursorY}px`;
+
+                // Calculate pinch distance
+                const dist = Math.hypot((indexTip.x - thumbTip.x), (indexTip.y - thumbTip.y));
+                const PINCH_THRESHOLD = 0.05; // tune this
+
+                const isPinchingNow = dist < PINCH_THRESHOLD;
+
+                if (isPinchingNow && !isARGrabbing) {
+                    // Pinch Started - try to grab
+                    arCursor.classList.add('pinching');
+                    isARGrabbing = true;
+                    
+                    // Hide cursor briefly to let elementFromPoint find the element underneath
+                    arCursor.style.pointerEvents = 'none'; 
+                    arCursor.style.display = 'none';
+                    
+                    const elUnderCursor = document.elementFromPoint(cursorX, cursorY);
+                    
+                    arCursor.style.display = 'block';
+
+                    if (elUnderCursor && elUnderCursor.classList.contains('word-block')) {
+                        // Fake a mousedown event equivalent logic
+                        sfx.grab();
+                        grabbedElementAR = elUnderCursor;
+                        
+                        // Detach from slot if it was in one
+                        sourceSlot = grabbedElementAR.parentElement.classList.contains('drop-slot') ? grabbedElementAR.parentElement : null;
+                        if(sourceSlot) {
+                            const slotIndex = parseInt(sourceSlot.getAttribute('data-slot-id'));
+                            state.placedWords[slotIndex] = null;
+                        }
+
+                        const rect = grabbedElementAR.getBoundingClientRect();
+                        dragOffset.x = rect.width / 2; // Grab from center
+                        dragOffset.y = rect.height / 2;
+
+                        grabbedElementAR.style.width = rect.width + 'px';
+                        grabbedElementAR.style.height = rect.height + 'px';
+                        grabbedElementAR.classList.add('is-dragged');
+                    }
+                } 
+                else if (isPinchingNow && isARGrabbing && grabbedElementAR) {
+                    // Holding and Moving
+                    grabbedElementAR.style.left = (cursorX - dragOffset.x) + 'px';
+                    grabbedElementAR.style.top = (cursorY - dragOffset.y) + 'px';
+                    
+                    // Highlight logic
+                    els.dropSlots.forEach(slot => {
+                        const rect = slot.getBoundingClientRect();
+                        if (cursorX > rect.left && cursorX < rect.right && cursorY > rect.top && cursorY < rect.bottom) {
+                            slot.classList.add('hover-active');
+                        } else {
+                            slot.classList.remove('hover-active');
+                        }
+                    });
+                }
+                else if (!isPinchingNow && isARGrabbing) {
+                    // Pinch Released - try to drop
+                    arCursor.classList.remove('pinching');
+                    isARGrabbing = false;
+
+                    if (grabbedElementAR) {
+                        // Fake drop event
+                        grabbedElementAR.classList.remove('is-dragged');
+                        grabbedElementAR.style.position = '';
+                        grabbedElementAR.style.left = '';
+                        grabbedElementAR.style.top = '';
+                        grabbedElementAR.style.width = '';
+                        grabbedElementAR.style.height = '';
+
+                        let droppedInSlot = false;
+                        els.dropSlots.forEach(slot => {
+                            slot.classList.remove('hover-active');
+                            const rect = slot.getBoundingClientRect();
+                            if (cursorX > rect.left && cursorX < rect.right && cursorY > rect.top && cursorY < rect.bottom) {
+                                const slotIndex = parseInt(slot.getAttribute('data-slot-id'));
+                                if (slot.children.length > 1) { 
+                                    const existingItem = Array.from(slot.children).find(c => c.classList.contains('word-block'));
+                                    if (existingItem) els.wordBank.appendChild(existingItem);
+                                }
+                                slot.appendChild(grabbedElementAR);
+                                state.placedWords[slotIndex] = grabbedElementAR.getAttribute('data-word');
+                                droppedInSlot = true;
+                                sfx.drop();
+                            }
+                        });
+
+                        if (!droppedInSlot) {
+                            els.wordBank.appendChild(grabbedElementAR);
+                            sfx.drop();
+                        }
+                        
+                        grabbedElementAR = null;
+                        checkSlotsFilled();
+                    }
+                }
+            } else {
+                // No hands detected
+                arCursor.style.display = 'none';
+                if (isARGrabbing && grabbedElementAR) {
+                    // Drop it where it is or return
+                    grabbedElementAR.classList.remove('is-dragged');
+                    els.wordBank.appendChild(grabbedElementAR);
+                    grabbedElementAR = null;
+                    isARGrabbing = false;
+                }
+            }
+        }
+
+        function initGame() {
+            // Read settings
+            state.playerName = els.nameInput.value.trim() || "Guest";
+            state.timeSetting = parseInt(els.timeSelect.value);
+            state.totalQuestions = parseInt(els.qSelect.value);
+            state.useCamera = els.camToggle.checked;
+            
+            // Reset state
+            state.score = 0;
+            state.currentQuestion = 1;
+            
+            // Setup UI
+            els.hudName.textContent = state.playerName;
+            els.hudScore.textContent = "0";
+            
+            switchScreen('game');
+            state.isGameActive = true;
+            
+            if (state.useCamera) {
+                startCamera();
+            } else {
+                document.getElementById('video-container').style.background = 'var(--dark)';
+                document.getElementById('camera-video').style.display = 'none';
+            }
+
+            nextQuestion();
+        }
+
+        function switchScreen(target) {
+            screens.start.classList.add('hidden');
+            screens.game.classList.add('hidden');
+            screens.result.classList.add('hidden');
+            screens[target].classList.remove('hidden');
+            
+            if (target === 'start') {
+                screens.start.classList.add('animate-bounce-in');
+            } else if (target === 'result') {
+                screens.result.classList.add('animate-bounce-in');
+            }
+        }
+
+        function nextQuestion() {
+            // Pick random item from each category
+            const rand = (arr) => arr[Math.floor(Math.random() * arr.length)];
+            
+            state.currentAdjectives = {
+                opinion: rand(WORDS_BANK.opinion),
+                size: rand(WORDS_BANK.size),
+                color: rand(WORDS_BANK.color),
+                material: rand(WORDS_BANK.material)
+            };
+
+            // Generate House SVG
+            els.houseVisual.innerHTML = generateSVGHouse(
+                state.currentAdjectives.opinion,
+                state.currentAdjectives.size,
+                state.currentAdjectives.color,
+                state.currentAdjectives.material
+            );
+            els.houseVisual.classList.add('animate-bounce-in');
+            setTimeout(() => els.houseVisual.classList.remove('animate-bounce-in'), 600);
+
+            // Update HUD
+            els.hudQ.textContent = `${state.currentQuestion}/${state.totalQuestions}`;
+
+            // Reset Slots & Bank
+            state.placedWords = [null, null, null, null];
+            els.wordBank.innerHTML = '';
+            els.dropSlots.forEach(slot => {
+                const words = slot.querySelectorAll('.word-block');
+                words.forEach(w => w.remove());
+            });
+            els.btnCheck.classList.add('hidden');
+
+            // Generate Draggable Words (Jumbled)
+            const wordsToPlace = [
+                { cat: 'opinion', data: state.currentAdjectives.opinion.word },
+                { cat: 'size', data: state.currentAdjectives.size.word },
+                { cat: 'color', data: state.currentAdjectives.color.word },
+                { cat: 'material', data: state.currentAdjectives.material.word }
+            ];
+            
+            // Shuffle
+            wordsToPlace.sort(() => Math.random() - 0.5);
+
+            wordsToPlace.forEach(item => {
+                const div = document.createElement('div');
+                div.className = 'word-block px-4 py-2 rounded-lg md:px-6 md:py-3 cursor-grab';
+                div.textContent = item.data;
+                div.setAttribute('data-word', item.data);
+                div.setAttribute('data-category', item.cat);
+                
+                // Add mouse/touch listeners
+                div.addEventListener('mousedown', (e) => handleDragStart(e, div));
+                div.addEventListener('touchstart', (e) => handleDragStart(e, div), {passive: false});
+                
+                els.wordBank.appendChild(div);
+            });
+
+            // Timer
+            if (state.intervalId) clearInterval(state.intervalId);
+            
+            if (state.timeSetting > 0) {
+                state.timer = state.timeSetting;
+                els.hudTime.textContent = state.timer;
+                els.hudTime.parentElement.style.display = 'flex';
+                
+                state.intervalId = setInterval(() => {
+                    state.timer--;
+                    els.hudTime.textContent = state.timer;
+                    if (state.timer <= 5 && state.timer > 0) sfx.tick();
+                    
+                    if (state.timer <= 0) {
+                        clearInterval(state.intervalId);
+                        handleTimeOut();
+                    }
+                }, 1000);
+            } else {
+                els.hudTime.parentElement.style.display = 'none'; // unlimited
+            }
+        }
+
+        function checkAnswer() {
+            if (state.intervalId) clearInterval(state.intervalId);
+            
+            // Correct order based on the prompt rules:
+            // 0: Opinion, 1: Size, 2: Color, 3: Material
+            const correctOrder = [
+                state.currentAdjectives.opinion.word,
+                state.currentAdjectives.size.word,
+                state.currentAdjectives.color.word,
+                state.currentAdjectives.material.word
+            ];
+
+            let isCorrect = true;
+            for (let i = 0; i < 4; i++) {
+                if (state.placedWords[i] !== correctOrder[i]) {
+                    isCorrect = false;
+                    break;
+                }
+            }
+
+            showFeedback(isCorrect);
+            
+            if (isCorrect) {
+                sfx.correct();
+                // Score based on remaining time (if setting enabled) + base score
+                const baseScore = 100;
+                const timeBonus = state.timeSetting > 0 ? (state.timer * 2) : 50;
+                state.score += (baseScore + timeBonus);
+                els.hudScore.textContent = state.score;
+            } else {
+                sfx.wrong();
+                els.houseVisual.classList.add('animate-shake');
+                setTimeout(() => els.houseVisual.classList.remove('animate-shake'), 500);
+            }
+
+            setTimeout(() => {
+                state.currentQuestion++;
+                if (state.currentQuestion > state.totalQuestions) {
+                    endGame();
+                } else {
+                    nextQuestion();
+                }
+            }, 2000);
+        }
+
+        function handleTimeOut() {
+            showFeedback(false, "TIME'S UP!");
+            sfx.wrong();
+            
+            setTimeout(() => {
+                state.currentQuestion++;
+                if (state.currentQuestion > state.totalQuestions) {
+                    endGame();
+                } else {
+                    nextQuestion();
+                }
+            }, 2000);
+        }
+
+        function showFeedback(isCorrect, customMsg = null) {
+            els.feedbackMsg.classList.remove('opacity-0', 'text-green-400', 'text-red-500');
+            els.feedbackMsg.classList.add('animate-bounce-in');
+            
+            if (customMsg) {
+                els.feedbackTxt.textContent = customMsg;
+                els.feedbackMsg.classList.add('text-yellow-400');
+            } else if (isCorrect) {
+                els.feedbackTxt.textContent = "CORRECT!";
+                els.feedbackMsg.classList.add('text-green-400');
+            } else {
+                els.feedbackTxt.textContent = "WRONG!";
+                els.feedbackMsg.classList.add('text-red-500');
+            }
+            
+            setTimeout(() => {
+                els.feedbackMsg.classList.add('opacity-0');
+                els.feedbackMsg.classList.remove('animate-bounce-in');
+            }, 1500);
+        }
+
+        function endGame() {
+            state.isGameActive = false;
+            stopCamera();
+            if (state.intervalId) clearInterval(state.intervalId);
+            
+            document.getElementById('final-score').textContent = state.score;
+            saveScore(state.playerName, state.score);
+            renderLeaderboard();
+            
+            switchScreen('result');
+        }
+
+        const LB_KEY = 'house_ar_leaderboard';
+        function saveScore(name, score) {
+            if (score <= 0) return; // Don't save 0 scores
+            let lb = JSON.parse(localStorage.getItem(LB_KEY) || '[]');
+            lb.push({ name: name, score: score, date: new Date().toLocaleDateString() });
+            // Sort Descending
+            lb.sort((a, b) => b.score - a.score);
+            // Keep top 5
+            lb = lb.slice(0, 5);
+            localStorage.setItem(LB_KEY, JSON.stringify(lb));
+        }
+
+        function renderLeaderboard() {
+            const lb = JSON.parse(localStorage.getItem(LB_KEY) || '[]');
+            els.leaderboardList.innerHTML = '';
+            
+            if (lb.length === 0) {
+                els.leaderboardList.innerHTML = '<li class="text-gray-500 text-center py-2">ยังไม่มีข้อมูล (No scores yet)</li>';
+                return;
+            }
+
+            lb.forEach((entry, i) => {
+                const li = document.createElement('li');
+                li.className = "flex justify-between items-center bg-gray-50 p-2 rounded border border-gray-200";
+                
+                let rankIcon = `<span class="text-gray-500 w-6">${i+1}.</span>`;
+                if (i===0) rankIcon = `<i class="fa-solid fa-medal text-yellow-500 w-6"></i>`;
+                else if (i===1) rankIcon = `<i class="fa-solid fa-medal text-gray-400 w-6"></i>`;
+                else if (i===2) rankIcon = `<i class="fa-solid fa-medal text-amber-700 w-6"></i>`;
+
+                li.innerHTML = `
+                    <div class="flex items-center gap-2">
+                        ${rankIcon}
+                        <span class="font-bold truncate max-w-[120px]">${entry.name}</span>
+                    </div>
+                    <span class="font-eng font-bold text-secondary">${entry.score} pts</span>
+                `;
+                els.leaderboardList.appendChild(li);
+            });
+        }
+
+        // EVENT LISTENERS Setup
+        document.getElementById('btn-start').addEventListener('click', () => {
+            sfx.tick();
+            initGame();
+        });
+        
+        els.btnCheck.addEventListener('click', () => {
+            checkAnswer();
+            els.btnCheck.classList.add('hidden'); // prevent double click
+        });
+
+        document.getElementById('btn-home').addEventListener('click', () => {
+            sfx.tick();
+            switchScreen('start');
+        });
+
+        document.getElementById('btn-restart').addEventListener('click', () => {
+            sfx.tick();
+            initGame();
+        });
+
+        document.getElementById('btn-show-leaderboard').addEventListener('click', () => {
+            renderLeaderboard();
+            document.getElementById('final-score').parentElement.style.display = 'none';
+            document.querySelector('#screen-result h2').textContent = "Leaderboard";
+            switchScreen('result');
+        });
+
+    </script>
+</body>
+</html>
